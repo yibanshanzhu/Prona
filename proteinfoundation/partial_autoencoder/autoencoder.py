@@ -277,7 +277,8 @@ class AutoEncoder(L.LightningModule):
             self.compute_kl_penalty(
                 mean=output_enc["mean"],
                 log_scale=output_enc["log_scale"],
-                mask=mask * token_level_w(aatype, self.cfg_ae.loss.kl),
+                mask=mask,
+                token_weights=token_level_w(aatype, self.cfg_ae.loss.kl),
                 w=self.cfg_ae.loss.kl.weight * f,
             )
         )
@@ -340,7 +341,7 @@ class AutoEncoder(L.LightningModule):
             componentwise_kl = self._per_component_kl(
                 mean=output_enc["mean"],
                 log_scale=output_enc["log_scale"],
-                mask=mask * token_level_w(aatype, self.cfg_ae.loss.kl),
+                mask=mask,
             )  # [b, n, d]
             self.log_tensor_statistics(
                 bs=bs,
@@ -748,23 +749,15 @@ class AutoEncoder(L.LightningModule):
         mask: Float[Tensor, "b n"],
         w: float,
         eps: float = 1e-6,
+        token_weights: Tensor | float = 1.0,
     ) -> Dict[str, Float[Tensor, "b"]]:
-        """
-        Computes KL penalty on the latent Gaussian distribution.
-        """
-        nres = torch.sum(mask, dim=-1)  # [b]
-        kl_div = self._per_component_kl(
-            mean=mean,
-            log_scale=log_scale,
-            mask=mask,
-        )  # [b, n, d]
-        kl_div = torch.sum(kl_div, dim=(-1, -2))  # [b]
-        kl_div = kl_div / (nres + eps)  # [b]
-        loss = {
-            "kl_w": kl_div * w,
-            "kl_now_justlog": kl_div,
+        """Weight only the loss numerator so single-molecule weights also apply."""
+        nres = mask.sum(dim=-1) + eps
+        kl = self._per_component_kl(mean, log_scale, mask).sum(dim=-1)  # [b, n]
+        return {
+            "kl_w": w * ((kl * token_weights).sum(dim=-1) / nres),
+            "kl_now_justlog": kl.sum(dim=-1) / nres,
         }
-        return loss
 
     def log_tensor_statistics(
         self,

@@ -362,7 +362,7 @@ def main(cfg_exp) -> None:
         strategy=cfg_exp.opt.dist_strategy,
         enable_progress_bar=show_prog_bar,
         plugins=plugins,
-        limit_val_batches=100,
+        limit_val_batches=1.0,
         accumulate_grad_batches=cfg_exp.opt.accumulate_grad_batches,
         num_sanity_val_steps=1,
         precision=get_training_precision(cfg_exp, is_cluster_run),

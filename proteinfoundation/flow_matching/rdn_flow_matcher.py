@@ -210,7 +210,8 @@ class RDNFlowMatcher(BaseFlowMatcher):
             mask=mask,
             nn_out=nn_out,
         )
-        nres = torch.sum(mask, dim=-1)  # .clamp(min=1)  # [*]
+        # Empty motifs and samples without any observed anchor contribute zero.
+        nres = torch.sum(mask, dim=-1).clamp_min(1)
         err = (x_1 - nn_out["x_1"]) * mask[..., None]  # [*, n, d]
         if w is not None:
             err = err * torch.sqrt(w[..., None])  # [*, n, d]

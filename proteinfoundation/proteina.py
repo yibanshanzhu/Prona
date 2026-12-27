@@ -20,6 +20,7 @@ from proteinfoundation.flow_matching.product_space_flow_matcher import (
 from proteinfoundation.nn.local_latents_transformer import LocalLatentsTransformer
 from proteinfoundation.nn.local_latents_transformer_unindexed import LocalLatentsTransformerMotifUidx
 from proteinfoundation.partial_autoencoder.autoencoder import AutoEncoder
+from proteinfoundation.utils.align_utils import mean_w_mask
 from proteinfoundation.utils.coors_utils import nm_to_ang, trans_nm_to_atom37
 from proteinfoundation.utils.optim_utils import get_scheduler
 from proteinfoundation.utils.pdb_utils import (
@@ -283,47 +284,60 @@ class Proteina(L.LightningModule):
         Returns:
             Batch with clean sample added.
         """
-        batch["x_1"] = {
-            dm: self._get_clean_sample(batch, dm)
-            for dm in self.cfg_exp.product_flowmatcher
-        }
+        # Set the shared FM mask before encoding, independent of modality order.
+        clean = {}
+        if "bb_ca" in self.cfg_exp.product_flowmatcher:
+            clean["bb_ca"] = self._prepare_fm_backbone(batch)
+        if "local_latents" in self.cfg_exp.product_flowmatcher:
+            clean["local_latents"] = self.autoencoder.encode(batch)["z_latent"]
+        batch["x_1"] = clean
         return batch
 
-    def _get_clean_sample(self, batch: Dict, dm: str) -> torch.Tensor:
-        """
-        Gets clean sample for a given data mode.
+    @staticmethod
+    def _prepare_fm_backbone(batch: Dict) -> torch.Tensor:
+        """Exclude unobserved anchors from both FM targets without renumbering residues."""
+        types = batch["residue_type"]
+        is_na = ((types >= rc.dna_from_idx) & (types <= rc.dna_to_idx)) | (
+            (types >= rc.rna_from_idx) & (types <= rc.rna_to_idx)
+        )
+        idx = torch.where(is_na, rc.atom_order.get("P", rc.atom_order["CA"]), rc.atom_order["CA"])
+        anchors = atom_gather(batch["coords_nm"], idx, -2)
+        masks = batch["mask_dict"]
+        residues = masks["coords"][..., 0, 0]
+        observed = atom_gather(batch["coord_mask"], idx, -1).bool()
+        missing = residues & ~observed
+        if not missing.any():
+            return anchors
 
-        Args:
-            batch: Batch to get clean sample from.
-            dm: Data mode to get clean sample for.
+        valid = residues & observed
+        batch["fm_missing_anchor"] = missing
+        # The frozen encoder and flow matcher both read mask_dict["coords"][..., 0, 0].
+        batch["mask_dict"] = dict(masks, coords=masks["coords"] & valid[..., None, None])
+        batch["coord_mask"] = batch["coord_mask"] & valid[..., None]
+        batch["coords"] = batch["coords"].masked_fill(missing[..., None, None], 0)
+        if "chain_breaks_per_residue" in batch:
+            breaks = batch["chain_breaks_per_residue"].clone()
+            breaks[:, :-1] |= missing[:, 1:]
+            batch["chain_breaks_per_residue"] = breaks
 
-        Returns:
-            Clean sample for the given data mode.
-        """
-        if dm == "bb_ca":
-            aatype = batch["residue_type"]  # [b, n]
-            is_na = torch.logical_or(
-                (aatype >= rc.dna_from_idx) & (aatype <= rc.dna_to_idx),
-                (aatype >= rc.rna_from_idx) & (aatype <= rc.rna_to_idx)
-            )
-            ca_idx = torch.where(
-                ~is_na, rc.atom_order["CA"], rc.atom_order.get("P", rc.atom_order["CA"])
-            )
-            # return batch["coords_nm"][:, :, 1, :]  # [b, n, 3]
-            return atom_gather(batch["coords_nm"], ca_idx, -2)
-        elif dm == "local_latents":
-            encoded_batch = self.autoencoder.encode(batch)
-            # {
-            #   "z_latent": latent_sample, shape [b, n, d]
-            #   "mean": mean of latent (diag) Gaussian dist, shape [b, n, d]
-            #   "log_scale": log standard deviation of latent (diag) Gaussian dist, shape [b, n, d]
-            # }
-            return encoded_batch["z_latent"]
-        else:
-            raise ValueError(
-                f"Loading clean samples from data mode {dm} not supported."
-            )
-
+        # Remove invalid motif residues before recomputing the center. For empty
+        # motifs and unconditional training, center on the observed anchors.
+        coords = batch["coords_nm"]
+        center = mean_w_mask(anchors, valid)
+        if "motif_mask" in batch:
+            motif = batch["motif_mask"] & valid[..., None]
+            selected = motif.any(-1)
+            batch["motif_mask"] = motif
+            batch["seq_motif_mask"] = selected
+            batch["seq_motif"] = batch["seq_motif"].masked_fill(missing, 0)
+            motif_center = mean_w_mask(coords.flatten(1, 2), motif.flatten(1, 2))
+            center = torch.where(selected.any(-1)[:, None, None], motif_center, center)
+        center = center.masked_fill(~missing.any(-1)[:, None, None], 0)
+        coords = (coords - center[:, :, None]).masked_fill(missing[..., None, None], 0)
+        batch["coords_nm"] = coords
+        if "x_motif" in batch:
+            batch["x_motif"] = coords * batch["motif_mask"][..., None]
+        return atom_gather(coords, idx, -2)
 
     def handle_self_cond(self, batch: Dict) -> Dict:
         n_recycle = self.cfg_exp.training.get(

@@ -281,7 +281,7 @@ class ProductSpaceFlowMatcher(L.LightningModule):
         # Optional motif loss
         if "x_motif" in batch:
             motif_mask = batch["motif_mask"]  # [b, n, 37]
-            mask_losses = motif_mask.sum(-1).bool()  # [b, n]
+            mask_losses = motif_mask.any(-1) & batch["mask"]
             motif_loss = {
                 data_mode: self.base_flow_matchers[data_mode].compute_fm_loss(
                     x_0=batch["x_0"][data_mode],

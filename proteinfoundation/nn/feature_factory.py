@@ -861,6 +861,10 @@ class BackboneTorsionAnglesSeqFeat(Feature):
             )  # [b, n-1, 3]
 
         good_pair = idx[:, 1:] - idx[:, :-1] == 1  # boolean [b, n-1]
+        # A missing next anchor also invalidates the preceding residue's torsion.
+        missing = batch.get("fm_missing_anchor")
+        if missing is not None:
+            good_pair &= ~(missing[:, :-1] | missing[:, 1:])
         bb_angles = bb_angles * good_pair[..., None]  # [b, n-1, 3]
 
         zero_pad = torch.zeros((a37.shape[0], 1, 3), device=bb_angles.device)
@@ -1393,6 +1397,7 @@ class BulkAllAtomXmotifSeqFeat(Feature):
                 "residue_type": batch["seq_motif"],  # [b, n]
                 "coords": batch["x_motif"],  # [b, n, 37, 3]
                 "residue_pdb_idx": idx,  # [b, n]
+                "fm_missing_anchor": batch.get("fm_missing_anchor"),
             }
             feat_torsion_angles = self.const_torsion_angles(batch_torsion_angles)  # [b, n, some #]
 

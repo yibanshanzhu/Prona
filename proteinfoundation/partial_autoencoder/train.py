@@ -50,7 +50,8 @@ def apply_trainable_keys(model, trainable_keys):
 
     Args:
         model: LightningModule whose parameters should be toggled.
-        trainable_keys: Iterable of substrings; params whose names contain any of them stay trainable.
+        trainable_keys: Iterable of substrings. ["decoder."] selects the decoder by
+                       prefix and keeps the frozen encoder in evaluation mode.
                        If empty/None, leave everything trainable.
     """
     if not trainable_keys:
@@ -58,16 +59,26 @@ def apply_trainable_keys(model, trainable_keys):
         return
 
     trainable_keys = list(trainable_keys)
+    decoder_only = trainable_keys == ["decoder."]
     n_total = 0
     n_trainable = 0
     matched_names = []
     for name, param in model.named_parameters():
         n_total += 1
-        keep = any(k in name for k in trainable_keys)
+        keep = (
+            name.startswith("decoder.") if decoder_only
+            else any(k in name for k in trainable_keys)
+        )
         param.requires_grad = keep
         if keep:
             n_trainable += 1
             matched_names.append(name)
+
+    model.encoder_frozen = decoder_only
+    if decoder_only:
+        model.encoder.eval()
+        if not matched_names:
+            raise ValueError("No decoder parameters found for decoder-only training")
 
     log_info(
         f"Applied trainable_keys={trainable_keys}: {n_trainable}/{n_total} parameters remain trainable."
@@ -188,7 +199,8 @@ def get_model_n_ckpt_resume(cfg_exp, ckpt_path_store):
     if last_ckpt_path is None and pretrain_ckpt_path is not None:
         log_info(f"Loading from pre-trained checkpoint path {pretrain_ckpt_path}")
         ckpt = torch.load(pretrain_ckpt_path, map_location="cpu", weights_only=False)
-        model.load_state_dict(ckpt["state_dict"], strict=False)
+        decoder_only = cfg_exp.opt.get("trainable_keys") == ["decoder."]
+        model.load_state_dict(ckpt["state_dict"], strict=decoder_only)
 
     # If not resuming from `last` ckpt training set seed
     if last_ckpt_path is None:

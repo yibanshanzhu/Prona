@@ -1,3 +1,4 @@
+import math
 import os
 from typing import Dict, List, Literal
 
@@ -17,6 +18,7 @@ from openfold.utils.feats import atom_gather
 from proteinfoundation.partial_autoencoder.decoder import DecoderTransformer
 from proteinfoundation.partial_autoencoder.decoder_ff import DecoderFFLocal
 from proteinfoundation.partial_autoencoder.encoder import EncoderTransformer
+from proteinfoundation.partial_autoencoder.losses import NA_LOSSES
 from proteinfoundation.utils.coors_utils import nm_to_ang
 from proteinfoundation.utils.loss_utils import token_level_w
 from proteinfoundation.utils.optim_utils import get_scheduler
@@ -74,6 +76,7 @@ class AutoEncoder(L.LightningModule):
         create_dir(self.val_path_tmp)
 
         self.encoder = EncoderTransformer(**self.cfg_ae.nn_ae)
+        self.encoder_frozen = False
 
         decoder_type = self.cfg_ae.nn_ae.decoder.get("type", "transformer")
         if decoder_type == "transformer":
@@ -104,6 +107,12 @@ class AutoEncoder(L.LightningModule):
                 for stat in ("pred_mean", "truth_mean", "mae")
             }
         )
+
+    def train(self, mode=True):
+        super().train(mode)
+        if self.encoder_frozen:
+            self.encoder.eval()
+        return self
 
     def log_histogram(self, id_log: str, v: Float[torch.Tensor, "r"]):
         """
@@ -312,6 +321,17 @@ class AutoEncoder(L.LightningModule):
                 weight=self.cfg_ae.loss.struct.weight,
             )
         )
+
+        for term, compute in NA_LOSSES.items():
+            name = f"na_{term}"
+            weight = self.cfg_ae.loss.get(name, {}).get("weight", 0.0)
+            if not weight:
+                continue
+            if not math.isfinite(weight) or weight < 0:
+                raise ValueError(f"loss.{name}.weight must be finite and nonnegative")
+            mse = compute(output_dec, batch)
+            losses[name] = weight * mse
+            losses[f"{name}_mse_justlog"] = mse.detach()
 
         # Structure smooth lddt
         if self.cfg_ae.loss.get("lddt"):

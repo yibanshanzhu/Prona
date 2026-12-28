@@ -1,0 +1,52 @@
+# Step3 B EMA, decoder-only. Set a distinct run_name_ for each arm.
+defaults:
+  - training_ae
+  - override dataset: pdb/pdb_train_motif_aa
+  - _self_
+
+run_name_: ???
+pretrain_ckpt_path: store/prona_AE_step3_B_60_20_20_768/checkpoints/last-EMA.ckpt
+is_cluster_run: true
+hardware:
+  ngpus_per_node_: 4
+  ncpus_per_task_train_: 16
+
+dataset:
+  datamodule:
+    _target_: script_utils.prona_step2_ab.prona_step2_data.Step2DataModule
+    arm: B
+    data_dir: ${oc.env:DATA_PATH}/prona_step23
+    datasplitter:
+      _target_: proteinfoundation.datasets.prona_data.ProNASplitter
+      data_dir: ${dataset.datamodule.data_dir}
+    dataselector: null
+    batch_size: 1
+
+nn_ae:
+  encoder:
+    feats_seq: [chain_break_per_res, x1_aatype, x1_a37coors_nm, x1_a37coors_nm_rel, x1_bb_angles, x1_sidechain_angles]
+    feats_pair_repr: [rel_seq_sep, x1_bb_pair_dists_nm, x1_bb_pair_orientation]
+    use_checkpoint: true
+  decoder:
+    use_checkpoint: true
+
+loss:
+  kl:
+    weight: 5e-4
+    dna_w: 6
+    rna_w: 8
+
+opt:
+  trainable_keys: ["decoder."]
+  lr: 1e-5
+  grad_and_weight_analysis: false
+  max_epochs: 1
+  max_steps: 4266
+  accumulate_grad_batches: 4
+  val_check_interval: 17064
+
+log:
+  last_ckpt_every_n_steps: 4266
+  checkpoint_every_n_steps: 4266
+  log_wandb: true
+  wandb_project: proteina_ae_na

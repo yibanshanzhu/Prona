@@ -1,0 +1,2 @@
+# Keep existing Step3 launch commands valid.
+defaults: [training_ae_geometry]

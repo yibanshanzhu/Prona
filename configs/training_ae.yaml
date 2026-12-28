@@ -27,6 +27,8 @@ loss:
     weight: 1.0
   seq:
     weight: 1.0
+  na_base:
+    weight: 0.0  # Inter-base contact distance MSE (nm²)
 
 
 # Precision

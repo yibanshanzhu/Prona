@@ -29,6 +29,8 @@ loss:
     weight: 1.0
   na_angle:
     weight: 0.0  # P-O5'-C5' cosine MSE, disabled for existing runs
+  na_bond:
+    weight: 0.0  # P-OP1 and P-OP2 length MSE (nm²)
 
 
 # Precision

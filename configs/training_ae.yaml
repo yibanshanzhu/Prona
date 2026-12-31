@@ -31,8 +31,8 @@ loss:
     weight: 0.0  # P-O5'-C5' cosine MSE, disabled for existing runs
   na_bond:
     weight: 0.0  # P-OP1 and P-OP2 length MSE (nm²)
-  na_base:
-    weight: 0.0  # Inter-base contact distance MSE (nm²)
+  na_clash:
+    weight: 0.0  # Base clash penalty (nm²). Set loss.na_clash.weight=0.25 for the first trial.
 
 
 # Precision

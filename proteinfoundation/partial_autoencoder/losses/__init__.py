@@ -2,10 +2,10 @@
 
 from .angle import na_angle_loss
 from .bond import na_bond_loss
-from .base import na_base_loss
+from .base import na_clash_loss
 
 NA_LOSSES = {
     "angle": na_angle_loss,
     "bond": na_bond_loss,
-    "base": na_base_loss,
+    "clash": na_clash_loss,
 }

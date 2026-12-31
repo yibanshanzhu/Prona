@@ -1,4 +1,4 @@
-"""Inter-base heavy atom distances in nm."""
+"""One-sided inter-base clash penalty, using distances in nm."""
 
 import torch
 
@@ -8,6 +8,8 @@ from .geometry import EPS_NM, select_atoms, zero_loss
 
 BASE_CUTOFF_NM = 0.5
 PAIR_BLOCK_SIZE = 2048
+RADII_NM = {"C": 0.170, "N": 0.155, "O": 0.152}
+OVERLAP_NM = 0.030
 BASE_NAMES = (
     "N9",
     "C8",
@@ -43,8 +45,8 @@ def _candidate_pairs(gt, present):
     return nearby.triu(diagonal=1).nonzero()
 
 
-def _contact_errors(pred, gt, present, pairs):
-    """Return one MSE per candidate pair and exclude pairs without contacts."""
+def _clash_penalty(pred, gt, present, pairs, limits):
+    """Sum atom penalties and count GT near pairs, including those with no clashes."""
     left, right = pairs.unbind(dim=1)
     nearby = _distances(gt[left], gt[right]) <= BASE_CUTOFF_NM
     contacts = nearby & present[left, :, None] & present[right, None, :]
@@ -56,14 +58,14 @@ def _contact_errors(pred, gt, present, pairs):
     def lengths(coords):
         return (coords[i, atom_i] - coords[j, atom_j]).norm(dim=-1)
 
-    error = (lengths(pred) - lengths(gt)).square()
-    counts = contacts.sum(dim=(1, 2))
-    sums = error.new_zeros(len(pairs)).index_add(0, pair, error)
-    return sums / counts.clamp_min(1), counts > 0
+    # Preserve naturally short contacts. Only further shortening incurs a penalty.
+    threshold = torch.minimum(lengths(gt), limits[atom_i, atom_j])
+    penalty = (threshold - lengths(pred)).relu().square()
+    return penalty.sum(), contacts.any(dim=(1, 2)).sum()
 
 
-def _base_loss_per_sample(pred, gt, present):
-    """Average over contacts within each unordered pair, then over pairs."""
+def _clash_loss_per_sample(pred, gt, present, limits):
+    """Normalize by the number of unordered GT near pairs in this structure."""
     total = pred[:0].sum()  # Differentiable zero for samples without contacts.
     (residues,) = present.any(dim=1).nonzero(as_tuple=True)
     if residues.numel() < 2:
@@ -75,15 +77,17 @@ def _base_loss_per_sample(pred, gt, present):
         return total
     pair_count = gt.new_zeros(())
     for block in pairs.split(PAIR_BLOCK_SIZE):
-        errors, valid = _contact_errors(pred, gt, present, block)
-        total = total + errors.sum()
-        pair_count += valid.sum()
+        penalty, count = _clash_penalty(pred, gt, present, block, limits)
+        total = total + penalty
+        pair_count += count
     return total / pair_count.clamp_min(1)
 
 
-def na_base_loss(output, batch):
-    """Per-sample distance MSE for inter-base heavy atoms within 5 Å in GT."""
+def na_clash_loss(output, batch):
+    """Mean squared overlap penalty per GT base pair with heavy atoms within 5 Å."""
     if "N9" not in rc.atom_order:
         return zero_loss(output)
     pred, gt, present, _ = select_atoms(output, batch, BASE_NAMES)
-    return torch.stack([_base_loss_per_sample(p, g, mask) for p, g, mask in zip(pred, gt, present)])
+    radii = gt.new_tensor([RADII_NM[name[0]] for name in BASE_NAMES])
+    limits = radii[:, None] + radii[None, :] - OVERLAP_NM
+    return torch.stack([_clash_loss_per_sample(p, g, mask, limits) for p, g, mask in zip(pred, gt, present)])

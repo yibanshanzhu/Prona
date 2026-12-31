@@ -27,8 +27,8 @@ loss:
     weight: 1.0
   seq:
     weight: 1.0
-  na_base:
-    weight: 0.0  # Inter-base contact distance MSE (nm²)
+  na_clash:
+    weight: 0.0  # Base clash penalty (nm²). Set loss.na_clash.weight=0.25 for the first trial.
 
 
 # Precision

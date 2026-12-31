@@ -1,7 +1,7 @@
 """Nucleotide geometry terms shared by training and gradient calibration."""
 
-from .base import na_base_loss
+from .base import na_clash_loss
 
 NA_LOSSES = {
-    "base": na_base_loss,
+    "clash": na_clash_loss,
 }

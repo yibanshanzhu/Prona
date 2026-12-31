@@ -101,7 +101,7 @@ class GeometryTest(unittest.TestCase):
             for atom in ("OP1", "OP2", "N1"):
                 idx = rc.atom_order[atom]
                 self.batch["coords_nm"][0, :, idx, 0] = torch.arange(5) * 0.15
-                model.decoder.coords[0, :, idx, 0] = torch.arange(5) * 0.20
+                model.decoder.coords[0, :, idx, 0] = torch.arange(5) * 0.10
         self.batch["mask_dict"] = {"coords": self.output["residue_mask"][..., None, None]}
         for name in (
             "log",
